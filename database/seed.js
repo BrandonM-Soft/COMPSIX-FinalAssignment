@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { db, User, Task, Collection } = require('./setup');
+const { db, User, Collection } = require('./setup');
 
 async function seedDatabase() {
     try {
@@ -25,44 +25,85 @@ async function seedDatabase() {
             },
             {
                 name: 'James Test',
-                email: 'Jtest@team.org',
+                email: 'jtest@team.org',
                 password: hashedPassword,
                 role: 'viewer'
             }
         ]);
 
-        // Create sample tasks
+        // Create sample collection
         await Collection.bulkCreate([
-            // John's tasks
             {
                 gameName: 'The Legend of Zelda: A Link to the Past',
                 mediaType: 'Cartridge',
                 platform: 'SNES',
-                genre: '',
-                releaseDate: '',
+                genre: 'Action-adventure',
+                releaseYear: 1992
             }, 
             {
                 gameName: 'Grand Theft Auto VI',
                 mediaType: 'Digital',
                 platform: 'PS5',
-                genre: '',
-                releaseDate: '',
+                genre: 'Action-adventure',
+                releaseYear: 2026
             },
             {
                 gameName: 'Halo: Combat Evolved',
                 mediaType: 'DVD',
                 platform: 'Xbox',
-                genre: 'Shooter',
-                releaseDate: '',
+                genre: 'First-person shooter',
+                releaseYear: 2001
             },
+            {
+                gameName: 'Super Mario 64',
+                mediaType: 'Cartridge',
+                platform: 'N64',
+                genre: 'Platform',
+                releaseYear: 1996
+            },
+            {
+                gameName: 'Gran Turismo 5',
+                mediaType: 'Blu-Ray',
+                platform: 'PS3',
+                genre: 'Racing simulation',
+                releaseYear: 2010
+            },
+            {
+                gameName: 'Tetris',
+                mediaType: 'Cartridge',
+                platform: 'NES',
+                genre: 'Puzzle',
+                releaseYear: 1989
+            },
+            {
+                gameName: 'Mortal Kombat II',
+                mediaType: 'Cartridge',
+                platform: 'Genesis',
+                genre: 'Fighting',
+                releaseYear: 1994
+            },
+            {
+                gameName: 'Titanfall 2',
+                mediaType: 'Blu-Ray',
+                platform: 'XboxOne',
+                genre: 'First-person shooter',
+                releaseYear: 2016
+            },
+            {
+                gameName: 'Final Fantasy X',
+                mediaType: 'DVD',
+                platform: 'PS2',
+                genre: 'Role-playing',
+                releaseYear: 2001
+            }
         ]);
 
         console.log('Database seeded successfully!');
-        console.log('Sample users created:');
-        console.log('- john@example.com / password123');
-        console.log('- jane@example.com / password123');
-        console.log('- mike@example.com / password123');
-        console.log('Total tasks created:', await Task.count());
+        console.log('Users Created:');
+        console.log('- bmitchell@team.org / password123');
+        console.log('- agent@team.org / password123');
+        console.log('- jtest@team.org / password123');
+        console.log('Total game entries added:', await Collection.count());
         
     } catch (error) {
         console.error('Error seeding database:', error);

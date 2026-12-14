@@ -13,37 +13,45 @@ My Final Project is a REST API for a Video Game Collection Database. It allows u
 
 The Database wll contain the following tables:
 
-### currentCollection
+### Collection
 - id
-- gameName
-- mediaType
+- gameName (NOT `NULL`)
+- mediaType (NOT `NULL`)
 - platform
 - genre
+- releaseYear
 - dateAdded
 
-### wantedList
+### WantedList
 - id
-- gameName
-- mediaType
+- gameName (NOT `NULL`)
+- mediaType (NOT `NULL`)
 - platform
-- averagePrice
+- genre
+- releaseYear
+- averagePrice (NOT `NULL`)
 - dateAdded
 
-### savedListings
+### SavedList
 - id
-- gameName
-- mediaType
+- gameName (NOT `NULL`)
+- mediaType (NOT `NULL`)
 - platform
-- price
-- vendor
+- genre
+- releaseYear
+- price (NOT `NULL`)
+- vendor (NOT `NULL`)
+- link
 - dateAdded
 
-### users
+### Users
+Note: `NULL` values cannot be entered in this table.
 - id
 - name
 - email
 - password
 - role
+
 
 ## Users
 - `viewer`: Only permitted to send GET requests the currentCollection and wantedList
@@ -63,7 +71,8 @@ Users will use the ‘/login’ endpoint to log in and recieve their token. From
 - `/`: The root endpoint. Acts as a “home” page instructing users to log in or register.
 - `/api/register`: Register a new user account
 - `/api/login`: Login using a user’s email and password
-- `/api/collection`: The endpoint which accesses the currentCollection table
-- `/api/wanted`: The endpoint which accesses the wantedList table
-- `/api/listings`: The endpoint which accesses the ‘savedListings’ table
-- `/api/users`: The endpoint which accesses the ‘users’ table (admin only)
+- `/api/password`: Update a users password (requires a users's current password)
+- `/api/collection`: The endpoint which accesses the `Collection` table
+- `/api/wanted`: The endpoint which accesses the `WantedList` table
+- `/api/saved`: The endpoint which accesses the `SavedList` table
+- `/api/users`: The endpoint which accesses the `Users` table (admin only)

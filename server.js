@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { db, User, Collection } = require('./database/setup');
+const { db, User, Collection, WantedList, SavedList } = require('./database/setup');
 require('dotenv').config();
 
 const app = express();
@@ -92,7 +92,7 @@ testConnection();
 app.get('/health', (req, res) => {
     res.json({ 
         status: 'OK', 
-        message: 'Task API is running',
+        message: 'VG Collection API is running',
         environment: process.env.NODE_ENV,
         timestamp: new Date().toISOString()
     });
@@ -117,13 +117,16 @@ app.get('/', (req, res) => {
 // POST /api/register - Register new user
 app.post('/api/register', async (req, res) => {
     try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
         const { name, email, password } = req.body;
         
-        // Validate input
-        if (!name || !email || !password) {
-            return res.status(400).json({ 
-                error: 'Name, email, and password are required' 
-            });
+        // Check if all fields are included as non-null string
+        if (typeof name !== 'string' || name.trim() === '') {
+            return res.status(400).json({ error: 'Please include a valid name' });
+        } else if (typeof email !== 'string' || email.trim() === '') {
+            return res.status(400).json({ error: 'Please include a valid email address' });
+        } else if (typeof password !== 'string' || password.trim() === '') {
+            return res.status(400).json({ error: 'Password can not be blank' });
         }
         
         // Check if user exists
@@ -162,6 +165,7 @@ app.post('/api/register', async (req, res) => {
 // POST /api/login - User login
 app.post('/api/login', async (req, res) => {
     try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
         const { email, password } = req.body;
         
         // Validate input
@@ -192,7 +196,8 @@ app.post('/api/login', async (req, res) => {
             { 
                 id: user.id, 
                 name: user.name, 
-                email: user.email 
+                email: user.email,
+                role: user.role
             },
             process.env.JWT_SECRET,
             { expiresIn: process.env.JWT_EXPIRES_IN }
@@ -217,15 +222,17 @@ app.post('/api/login', async (req, res) => {
 // POST /api/password - Update a Users Password
 app.put('/api/password', async (req, res) => {
     try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
         const { email, password, newPassword } = req.body;
         
         // Validate input
-        if (!email) {
-            return res.status(400).json({ error: 'Email Address Required' });
-        } else if (!password) {
-            return res.status(400).json({ error: 'Current Password Required'});
-        } else if (!newPassword) {
-            return res.status(400).json({ error: 'New Password Required'})
+        // Check if all fields are included as non-null strings
+        if (typeof email !== 'string' || email.trim() === '') {
+            return res.status(400).json({ error: 'Please include a valid email address' });
+        } else if (typeof password !== 'string' || password.trim() === '') {
+            return res.status(400).json({ error: 'Current Password can not be blank' });
+        } else if (typeof newPassword !== 'string' || newPassword.trim() === '') {
+            return res.status(400).json({ error: 'New Password can not be blank' });
         }
         
         // Find user
@@ -248,11 +255,11 @@ app.put('/api/password', async (req, res) => {
         const hashedPassword = await bcrypt.hash(newPassword, 10);
         
         // Update user password
-        await User.update({
+        await user.update({
             password: hashedPassword
         });
         
-        res.status(201).json({
+        res.status(200).json({
             message: 'Password successfully updated.'
         });
         
@@ -286,7 +293,7 @@ app.get('/api/collection', requireAuth, async (req, res) => {
 // GET /api/collection/:id - Get single game
 app.get('/api/collection/:id', requireAuth, async (req, res) => {
     try {
-        const game = await Collection.findOne();
+        const game = await Collection.findByPk(req.params.id);
         
         if (!game) {
             return res.status(404).json({ error: 'Game not found in collection' });
@@ -303,11 +310,12 @@ app.get('/api/collection/:id', requireAuth, async (req, res) => {
 // POST /api/collection - Add new game to collection (Manager Only)
 app.post('/api/collection', requireAuth, requireManager, async (req, res) => {
     try {
-        const { gameName, mediaType, platform, genre } = req.body;
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { gameName, mediaType, platform, genre, releaseYear } = req.body;
         
         // Validate input
-        if (!gameName) {
-            return res.status(400).json({error: 'Title is required'});
+        if (!gameName || !mediaType) {
+            return res.status(400).json({error: 'Game Name and Media Type are required'});
         }
         
         // Create game
@@ -315,7 +323,8 @@ app.post('/api/collection', requireAuth, requireManager, async (req, res) => {
             gameName,
             mediaType,
             platform,
-            genre
+            genre,
+            releaseYear
         });
         
         res.status(201).json({
@@ -324,27 +333,34 @@ app.post('/api/collection', requireAuth, requireManager, async (req, res) => {
         });
         
     } catch (error) {
-        console.error('Error creating game entry:', error);
-        res.status(500).json({ error: 'Failed to create game entry' });
+        console.error('Error creating game entry for collection:', error);
+        res.status(500).json({ error: 'Failed to create game entry for collection' });
     }
 });
 
 // PUT /api/collection/:id - Update game in collection (Admin Only)
 app.put('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
-        const { gameName, mediaType, platform, genre } = req.body;
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { gameName, mediaType, platform, genre, releaseYear } = req.body;
         
-        // Find task
-        const game = await Collection.findOne({});
+        // // Validate Input
+        // if (!gameName || !mediaType) {
+        //     return res.status(400).json({error: 'Game Name and Media Type are required'});
+        // }
+
+        // Find game
+        const game = await Collection.findByPk(req.params.id);
         
-        if (!game) {return res.status(404).json({ error: 'Task not found' });}
-        
-        // Update task
+        if (!game) {return res.status(404).json({ error: 'Game not found in collection' });}
+
+        // Update game
         await game.update({
             gameName: gameName || game.gameName,
             mediaType: mediaType || game.mediaType,
             platform: platform || game.platform,
-            genre: genre || game.genre
+            genre: genre || game.genre,
+            releaseYear: releaseYear || game.releaseYear
         });
         
         res.json({
@@ -362,11 +378,11 @@ app.put('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
 app.delete('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
         // Find game in collection
-        const game = await Collection.findOne({});
+        const game = await Collection.findByPk(req.params.id);
         
         if (!game) {return res.status(404).json({ error: 'Game not found in collection' });}
         
-        // Delete task
+        // Delete game
         await game.destroy();
         
         res.json({message: 'Game entry successfully deleted from collection'});
@@ -377,13 +393,265 @@ app.delete('/api/collection/:id', requireAuth, requireAdmin, async (req, res) =>
     }
 });
 
-// USER Routes (Admin Only)
+// Wanted List Routes
+
+// GET /api/wanted/ - Get all games from wanted list
+app.get('/api/wanted', requireAuth, async (req, res) => {
+    try {
+        const games = await WantedList.findAll({order: [['createdAt']]});
+        
+        res.json({
+            message: 'Wanted list retrieved successfully',
+            games: games,
+            totalGames: games.length
+        });
+        
+    } catch (error) {
+        console.error('Error fetching games from wanted list:', error);
+        res.status(500).json({ error: 'Failed to fetch games from wanted list' });
+    }
+});
+
+// GET /api/wanted/:id - Get single game from wanted list
+app.get('/api/wanted/:id', requireAuth, async (req, res) => {
+    try {
+        const game = await WantedList.findByPk(req.params.id);
+        
+        if (!game) {
+            return res.status(404).json({ error: 'Game not found in wanted list' });
+        }
+        
+        res.json(game);
+        
+    } catch (error) {
+        console.error('Error fetching game in wanted list:', error);
+        res.status(500).json({ error: 'Failed to fetch game in wanted list' });
+    }
+});
+
+// POST /api/wanted - Add new game to wanted list (Manager Only)
+app.post('/api/wanted', requireAuth, requireManager, async (req, res) => {
+    try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { gameName, mediaType, platform, genre, releaseYear, averagePrice } = req.body;
+        
+        // Validate input
+        if (!gameName || !mediaType || !averagePrice) {
+            return res.status(400).json({error: 'Game Name, Media Type, and Average Price are required'});
+        }
+        
+        // Create game
+        const newGame = await WantedList.create({
+            gameName,
+            mediaType,
+            platform,
+            genre,
+            releaseYear,
+            averagePrice
+        });
+        
+        res.status(201).json({
+            message: 'Game added successfully to wanted list',
+            newGame
+        });
+        
+    } catch (error) {
+        console.error('Error creating game entry for wanted list:', error);
+        res.status(500).json({ error: 'Failed to create game entry for wanted list' });
+    }
+});
+
+// PUT /api/wanted/:id - Update game in wanted list (Mananger Only)
+app.put('/api/wanted/:id', requireAuth, requireManager, async (req, res) => {
+    try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { gameName, mediaType, platform, genre, releaseYear, averagePrice } = req.body;
+        
+        // // Validate input
+        // if (!gameName || !mediaType || !averagePrice) {
+        //     return res.status(400).json({error: 'Game Name, Media Type, and Average Price are required'});
+        // }
+
+        // Find game
+        const game = await WantedList.findByPk(req.params.id);
+        
+        if (!game) {return res.status(404).json({ error: 'Game not found in wanted list' });}
+        
+        // Update game
+        await game.update({
+            gameName: gameName || game.gameName,
+            mediaType: mediaType || game.mediaType,
+            platform: platform || game.platform,
+            genre: genre || game.genre,
+            releaseYear: releaseYear || game.releaseYear,
+            averagePrice: averagePrice || game.averagePrice
+        });
+        
+        res.json({
+            message: 'Game entry in wanted list updated successfully',
+            game: game
+        });
+        
+    } catch (error) {
+        console.error('Error updating game entry in wanted list:', error);
+        res.status(500).json({ error: 'Failed to update game entry in wanted list' });
+    }
+});
+
+// DELETE /api/wanted/:id - Delete game from wanted list (Admin Only)
+app.delete('/api/wanted/:id', requireAuth, requireAdmin, async (req, res) => {
+    try {
+        // Find game in wanted list
+        const game = await WantedList.findByPk(req.params.id);
+        
+        if (!game) {return res.status(404).json({ error: 'Game not found in wanted list' });}
+        
+        // Delete game
+        await game.destroy();
+        
+        res.json({message: 'Game entry successfully deleted from wanted list'});
+        
+    } catch (error) {
+        console.error('Error deleting game entry from wanted list:', error);
+        res.status(500).json({ error: 'Failed to delete game entry from wanted list' });
+    }
+});
+
+// Saved List Routes
+
+// GET /api/saved/ - Get all games from saved list (Required Manager)
+app.get('/api/saved', requireAuth, requireManager, async (req, res) => {
+    try {
+        const games = await SavedList.findAll({order: [['createdAt']]});
+        
+        res.json({
+            message: 'Saved list retrieved successfully',
+            games: games,
+            totalGames: games.length
+        });
+        
+    } catch (error) {
+        console.error('Error fetching games from saved list:', error);
+        res.status(500).json({ error: 'Failed to fetch games from saved list' });
+    }
+});
+
+// GET /api/saved/:id - Get single game from saved list
+app.get('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
+    try {
+        const game = await SavedList.findByPk(req.params.id);
+        
+        if (!game) {
+            return res.status(404).json({ error: 'Game not found in saved list' });
+        }
+        
+        res.json(game);
+        
+    } catch (error) {
+        console.error('Error fetching game in saved list:', error);
+        res.status(500).json({ error: 'Failed to fetch game in saved list' });
+    }
+});
+
+// POST /api/saved - Add new game to saved list (Manager Only)
+app.post('/api/saved', requireAuth, requireManager, async (req, res) => {
+    try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link } = req.body;
+        
+        // Validate input
+        if (!gameName || !mediaType || !price || !vendor) {
+            return res.status(400).json({error: 'Game Name, Media Type, Price, and Vendor are required'});
+        }
+        
+        // Create game
+        const newGame = await SavedList.create({
+            gameName,
+            mediaType,
+            platform,
+            genre,
+            releaseYear,
+            price,
+            vendor,
+            link
+        });
+        
+        res.status(201).json({
+            message: 'Game added successfully to saved list',
+            newGame
+        });
+        
+    } catch (error) {
+        console.error('Error creating game entry for saved list:', error);
+        res.status(500).json({ error: 'Failed to create game entry for saved list' });
+    }
+});
+
+// PUT /api/saved/:id - Update game in saved list (Mananger Only)
+app.put('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
+    try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link } = req.body;
+        
+        // // Validate input
+        // if (!gameName || !mediaType || !price || !vendor) {
+        //     return res.status(400).json({error: 'Game Name, Media Type, Price, and Vendor are required'});
+        // }
+
+        // Find game
+        const game = await SavedList.findByPk(req.params.id);
+        
+        if (!game) {return res.status(404).json({ error: 'Game not found in saved list' });}
+        
+        // Update game
+        await game.update({
+            gameName: gameName || game.gameName,
+            mediaType: mediaType || game.mediaType,
+            platform: platform || game.platform,
+            genre: genre || game.genre,
+            releaseYear: releaseYear || game.releaseYear,
+            price: price || game.price,
+            vendor: vendor || game.vendor,
+            link: link || game.link
+        });
+        
+        res.json({
+            message: 'Game entry in saved list updated successfully',
+            game: game
+        });
+        
+    } catch (error) {
+        console.error('Error updating game entry in saved list:', error);
+        res.status(500).json({ error: 'Failed to update game entry in saved list' });
+    }
+});
+
+// DELETE /api/saved/:id - Delete game from saved list (Admin Only)
+app.delete('/api/saved/:id', requireAuth, requireAdmin, async (req, res) => {
+    try {
+        // Find game in saved list
+        const game = await SavedList.findByPk(req.params.id);
+        
+        if (!game) {return res.status(404).json({ error: 'Game not found in saved list' });}
+        
+        // Delete game
+        await game.destroy();
+        
+        res.json({message: 'Game entry successfully deleted from saved list'});
+        
+    } catch (error) {
+        console.error('Error deleting game entry from saved list:', error);
+        res.status(500).json({ error: 'Failed to delete game entry from saved list' });
+    }
+});
+
+// Users Routes (Admin Only)
 
 // GET /api/users - Get all users (Admin Only)
 app.get('/api/users', requireAuth, requireAdmin, async (req, res) => {
     try {
         const users = await User.findAll({
-            attributes: ['id', 'name', 'email'] // Don't return passwords
+            attributes: ['id', 'name', 'email', 'role'] // Do not return passwords
         });
         
         res.json(users);
@@ -393,19 +661,58 @@ app.get('/api/users', requireAuth, requireAdmin, async (req, res) => {
     }
 });
 
-// PUT /api/users/password/:id - Update a user's password without entering current pasword (Admin Only)
-app.put('/api/users/password/:id', requireAuth, requireAdmin, async (req, res) => {
+// PUT /api/users/:id - Update a user's information (Name, Email, and Role)
+app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
+        const { name, email, role } = req.body;
+
+        // Check if all fields included in the body are non-null strings
+        if (name && (typeof name !== undefined || name.trim() === '')) {
+            return res.status(400).json({ error: 'Please enter a valid name' });
+        } else if (email && (typeof email !== undefined || email.trim() === '')) {
+            return res.status(400).json({ error: 'Please enter a valid email address' });
+        } else if (role && (typeof role !== undefined || !['viewer', 'manager', 'admin'].includes(role))) {
+            return res.status(400).json({ error: 'Invalid role. Valid roles are "viewer", "manager", and "admin".' });
+        }
+
+        const user = await User.findByPk(req.params.id);
+        if (!user) {return res.status(404).json({ error: 'User not found' });}
+        
+        // Update user information
+        await user.update({
+            name: name || user.name,
+            email: email || user.email,
+            role: role || user.role
+        });
+        
+        res.status(200).json({message: 'User info successfully updated.'});
+    } catch (error) {
+        console.error('Error updating user password:', error);
+        res.status(500).json({ error: 'Failed to update user info' });
+    }
+});
+
+// PUT /api/users/:id/password - Update a user's password without entering current pasword (Admin Only)
+app.put('/api/users/:id/password', requireAuth, requireAdmin, async (req, res) => {
+    try {
+        if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
         const { newPassword } = req.body;
-        const user = await User.findOne({});
+
+        // Validate input
+        if (typeof newPassword !== 'string' || newPassword.trim() === '') {
+            return res.status(400).json({error: 'New Password is required.'});
+        }
+
+        const user = await User.findByPk(req.params.id);
         if (!user) {return res.status(404).json({ error: 'User not found' });}
 
         const hashedPassword = await bcrypt.hash(newPassword, 10);
         
         // Update user password
-        await User.update({password: hashedPassword});
+        await user.update({password: hashedPassword});
         
-        res.status(201).json({message: 'User password successfully updated.'});
+        res.status(200).json({message: 'User password successfully updated.'});
     } catch (error) {
         console.error('Error updating user password:', error);
         res.status(500).json({ error: 'Failed to update user password' });
@@ -413,6 +720,7 @@ app.put('/api/users/password/:id', requireAuth, requireAdmin, async (req, res) =
 });
 
 // Error handling middleware
+
 app.use((err, req, res, next) => {
     console.error('Unhandled error:', err);
     res.status(500).json({ 
@@ -431,7 +739,7 @@ app.use((req, res) => {
 
 // Start server
 app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+    console.log(`Server now running on http://localhost:${PORT}`);
     console.log(`Environment: ${process.env.NODE_ENV}`);
     console.log(`Health check: http://localhost:${PORT}/health`);
 });

@@ -52,15 +52,19 @@ const Collection = db.define('Collection', {
     },
     platform: {
         type: DataTypes.STRING,
-        allowNull: false
+        allowNull: true
     },
     genre: {
         type: DataTypes.STRING,
-        allowNull: false
+        allowNull: true
+    },
+    releaseYear: {
+        type: DataTypes.INTEGER,
+        allowNull: true
     }
 });
 
-const Wanted = db.define('Wanted', {
+const WantedList = db.define('Wanted', {
     id: {
         type: DataTypes.INTEGER,
         primaryKey: true,
@@ -76,15 +80,23 @@ const Wanted = db.define('Wanted', {
     },
     platform: {
         type: DataTypes.STRING,
-        allowNull: false
+        allowNull: true
     },
-    averageprice: {
+    genre: {
+        type: DataTypes.STRING,
+        allowNull: true
+    },
+    releaseYear: {
+        type: DataTypes.INTEGER,
+        allowNull: true
+    },
+    averagePrice: {
         type: DataTypes.FLOAT,
         allowNull: false
     },
 });
 
-const Saved = db.define('Saved', {
+const SavedList = db.define('Saved', {
     id: {
         type: DataTypes.INTEGER,
         primaryKey: true,
@@ -100,7 +112,15 @@ const Saved = db.define('Saved', {
     },
     platform: {
         type: DataTypes.STRING,
-        allowNull: false
+        allowNull: true
+    },
+    genre: {
+        type: DataTypes.STRING,
+        allowNull: true
+    },
+    releaseYear: {
+        type: DataTypes.INTEGER,
+        allowNull: true
     },
     price: {
         type: DataTypes.FLOAT,
@@ -136,6 +156,6 @@ module.exports = {
     db,
     User,
     Collection,
-    Wanted,
-    Saved
+    WantedList,
+    SavedList
 };
