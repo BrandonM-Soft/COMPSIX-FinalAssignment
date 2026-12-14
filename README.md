@@ -18,7 +18,7 @@ The Database wll contain the following tables:
 - gameName
 - mediaType
 - platform
-- releaseDate
+- genre
 - dateAdded
 
 ### wantedList
@@ -46,8 +46,8 @@ The Database wll contain the following tables:
 - role
 
 ## Users
-- `viewers`: Only permitted to send GET requests the currentCollection and wantedList
-- `managers`: Can view and create data for the currentCollection, wantedList, and savedListings tables. Can modify data for the wantedList and savedListings tables. Can not delete data from any table.
+- `viewer`: Only permitted to send GET requests the currentCollection and wantedList
+- `manager`: Can view and create data for the currentCollection, wantedList, and savedListings tables. Can modify data for the wantedList and savedListings tables. Can not delete data from any table.
 - `admin`: Can view, create, modify, and delete data from any table. Has access to users table.
 
 ## Authentication Strategy

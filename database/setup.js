@@ -30,7 +30,8 @@ const User = db.define('User', {
     },
     role: {
         type: DataTypes.STRING,
-        defaultValue: 'viewer'
+        allowNull: false,
+        defaultValue: 'viewer' // Role given to users created through the /register endpoint
     }
 });
 
@@ -53,8 +54,8 @@ const Collection = db.define('Collection', {
         type: DataTypes.STRING,
         allowNull: false
     },
-    releaseDate: {
-        type: DataTypes.DATE,
+    genre: {
+        type: DataTypes.STRING,
         allowNull: false
     }
 });
@@ -77,8 +78,8 @@ const Wanted = db.define('Wanted', {
         type: DataTypes.STRING,
         allowNull: false
     },
-    platform: {
-        type: DataTypes.STRING,
+    averageprice: {
+        type: DataTypes.FLOAT,
         allowNull: false
     },
 });
@@ -100,6 +101,18 @@ const Saved = db.define('Saved', {
     platform: {
         type: DataTypes.STRING,
         allowNull: false
+    },
+    price: {
+        type: DataTypes.FLOAT,
+        allowNull: false
+    },
+    vendor: {
+        type: DataTypes.STRING,
+        allowNull: false
+    },
+    link: {
+        type: DataTypes.STRING,
+        allowNull: true
     }
 });
 
@@ -122,5 +135,7 @@ initializeDatabase();
 module.exports = {
     db,
     User,
-    Collection
+    Collection,
+    Wanted,
+    Saved
 };
