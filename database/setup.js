@@ -18,20 +18,26 @@ const SavedList = require('./models/savedlist')(db);
 User.hasMany(SavedList, { foreignKey: 'assignedUserId', as: 'submittedListings' });
 SavedList.belongsTo(User, { foreignKey: 'assignedUserId', as: 'userId' });
 
-// Initialize database
+// Initialize database function
 async function initializeDatabase() {
-    try {
-        await db.authenticate();
-        console.log('Database connection established successfully.');
+    await db.authenticate();
+    console.log('Database connection established successfully.');
         
-        await db.sync({ force: false });
-        console.log('Database synchronized successfully.');
-        
-    } catch (error) {
-        console.error('Unable to connect to database:', error);
-    }
+    await db.sync({ force: false });
+    console.log('Database synchronized successfully.');
 }
 
+// Only run the above function when ran directly via `npm run setup`
+if (require.main === module) {
+    initializeDatabase()
+        .catch((error) => {
+            console.error('Unable to connect to database:', error);
+            process.exitCode = 1;
+        })
+        .finally(async () => {
+            await db.close(); // Cleanly close the database when finished.
+        })
+}
 initializeDatabase();
 
 module.exports = {
@@ -39,5 +45,6 @@ module.exports = {
     User,
     Collection,
     WantedList,
-    SavedList
+    SavedList,
+    initializeDatabase
 };

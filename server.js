@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { db, User, Collection, WantedList, SavedList } = require('./database/setup');
+const { User, Collection, WantedList, SavedList, initializeDatabase } = require('./database/setup');
 require('dotenv').config();
 
 const app = express();
@@ -76,17 +76,8 @@ function requireAdmin(req, res, next) {
     }
 }
 
-// Test database connection
-async function testConnection() {
-    try {
-        await db.authenticate();
-        console.log('Connection to database established successfully.');
-    } catch (error) {
-        console.error('Unable to connect to the database:', error);
-    }
-}
+// Initialize the Database (do not proceed until completed)
 
-testConnection();
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -721,6 +712,7 @@ app.put('/api/users/:id/password', requireAuth, requireAdmin, async (req, res) =
 
 // Error handling middleware
 
+// 500 handler
 app.use((err, req, res, next) => {
     console.error('Unhandled error:', err);
     res.status(500).json({ 
@@ -737,9 +729,24 @@ app.use((req, res) => {
     });
 });
 
-// Start server
-app.listen(PORT, () => {
-    console.log(`Server now running on http://localhost:${PORT}`);
-    console.log(`Environment: ${process.env.NODE_ENV}`);
-    console.log(`Health check: http://localhost:${PORT}/health`);
-});
+// Initialize database & start server
+async function startServer() {
+    try {
+        await initializeDatabase(); // Do not proceed until completed
+        app.listen(PORT, () => {
+            console.log(`Server now running on http://localhost:${PORT}`);
+            console.log(`Environment: ${process.env.NODE_ENV}`);
+            console.log(`Health check: http://localhost:${PORT}/health`);
+        });
+    } catch (error) {
+        console.error('Failed to start server:', error);
+        process.exit(1);
+    }
+}
+
+// Main function
+if (require.main === module) {
+    startServer ();
+}
+
+module.exports = app; // Export app for Jest testing
