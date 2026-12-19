@@ -14,6 +14,10 @@ const Collection = require('./models/collection')(db);
 const WantedList = require('./models/wantedlist')(db);
 const SavedList = require('./models/savedlist')(db);
 
+// Define Relationships
+User.hasMany(SavedList, { foreignKey: 'assignedUserId', as: 'submittedListings' });
+SavedList.belongsTo(User, { foreignKey: 'assignedUserId', as: 'userId' });
+
 // Initialize database
 async function initializeDatabase() {
     try {

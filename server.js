@@ -519,7 +519,7 @@ app.delete('/api/wanted/:id', requireAuth, requireAdmin, async (req, res) => {
 
 // Saved List Routes
 
-// GET /api/saved/ - Get all games from saved list (Required Manager)
+// GET /api/saved/ - Get all games from saved list (Manager Only)
 app.get('/api/saved', requireAuth, requireManager, async (req, res) => {
     try {
         const games = await SavedList.findAll({order: [['createdAt']]});
@@ -536,7 +536,7 @@ app.get('/api/saved', requireAuth, requireManager, async (req, res) => {
     }
 });
 
-// GET /api/saved/:id - Get single game from saved list
+// GET /api/saved/:id - Get single game from saved list (Manager Only)
 app.get('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
     try {
         const game = await SavedList.findByPk(req.params.id);
@@ -553,8 +553,8 @@ app.get('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
     }
 });
 
-// POST /api/saved - Add new game to saved list (Manager Only)
-app.post('/api/saved', requireAuth, requireManager, async (req, res) => {
+// POST /api/saved - Add new game to saved list
+app.post('/api/saved', requireAuth, async (req, res) => {
     try {
         if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
         const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link } = req.body;
@@ -626,8 +626,8 @@ app.put('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
     }
 });
 
-// DELETE /api/saved/:id - Delete game from saved list (Admin Only)
-app.delete('/api/saved/:id', requireAuth, requireAdmin, async (req, res) => {
+// DELETE /api/saved/:id - Delete game from saved list (Manager Only)
+app.delete('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
     try {
         // Find game in saved list
         const game = await SavedList.findByPk(req.params.id);
