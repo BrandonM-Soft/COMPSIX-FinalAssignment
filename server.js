@@ -701,6 +701,22 @@ app.get('/api/users', requireAuth, requireAdmin, async (req, res) => {
     }
 });
 
+// GET /api/users/:id - Get a specific user (Admin Only)
+app.get('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
+    try {
+        const user = await User.findByPk(req.params.id);
+        
+        if (!user) {
+            res.status(404).json({ error: 'User not found' });
+        }
+
+        res.json(user.id, user.name, user.email, user.role);
+    } catch (error) {
+        console.error('Error fetching users:', error);
+        res.status(500).json({ error: 'Failed to fetch users' });
+    }
+});
+
 // PUT /api/users/:id - Update a user's information (Name, Email, and Role)
 app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
@@ -708,11 +724,11 @@ app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
         const { name, email, role } = req.body;
 
         // Check if all fields included in the body are non-null strings
-        if (name && (typeof name !== undefined || name.trim() === '')) {
+        if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) {
             return res.status(400).json({ error: 'Please enter a valid name' });
-        } else if (email && (typeof email !== undefined || email.trim() === '')) {
+        } else if (email !== undefined && (typeof email !== 'string' || email.trim() === '')) {
             return res.status(400).json({ error: 'Please enter a valid email address' });
-        } else if (role && (typeof role !== undefined || !['viewer', 'manager', 'admin'].includes(role))) {
+        } else if (role !== undefined && (typeof role !== 'string' || !['viewer', 'manager', 'admin'].includes(role))) {
             return res.status(400).json({ error: 'Invalid role. Valid roles are "viewer", "manager", and "admin".' });
         }
 
@@ -726,9 +742,12 @@ app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
             role: role || user.role
         });
         
-        res.status(200).json({message: 'User info successfully updated.'});
+        res.status(200).json({message: 'User info successfully updated.', user});
     } catch (error) {
-        console.error('Error updating user password:', error);
+        if (error.name === 'SequelizeUniqueConstraintError') {
+            return res.status(409).json({ error: 'Request has caused a conflict'});
+        }
+        console.error('Error updating user info:', error);
         res.status(500).json({ error: 'Failed to update user info' });
     }
 });
@@ -758,6 +777,26 @@ app.put('/api/users/:id/password', requireAuth, requireAdmin, async (req, res) =
         res.status(500).json({ error: 'Failed to update user password' });
     }
 });
+
+// DELETE /api/users/:id - Delete a user (Admin Only)
+app.delete('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
+    try {
+        // Find user
+        const user = await User.findByPk(req.params.id);
+        
+        if (!user) {return res.status(404).json({ error: 'User not found' });}
+        
+        // Delete user
+        await user.destroy();
+        
+        res.json({message: 'User successfully deleted'});
+        
+    } catch (error) {
+        console.error('Error deleting user:', error);
+        res.status(500).json({ error: 'Failed to delete user' });
+    }
+});
+
 
 // Error handling middleware
 
