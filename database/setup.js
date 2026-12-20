@@ -1,3 +1,4 @@
+const path = require('path');
 const { Sequelize } = require('sequelize');
 require('dotenv').config();
 
@@ -15,8 +16,14 @@ const WantedList = require('./models/wantedlist')(db);
 const SavedList = require('./models/savedlist')(db);
 
 // Define Relationships
+
+// Assign users to submitted game listings
 User.hasMany(SavedList, { foreignKey: 'assignedUserId', as: 'submittedListings' });
-SavedList.belongsTo(User, { foreignKey: 'assignedUserId', as: 'userId' });
+SavedList.belongsTo(User, { foreignKey: 'assignedUserId', as: 'submittedBy' });
+
+// Connect SavedList entries to identical WantedList entries for better referencing
+WantedList.hasMany(SavedList, { foreignKey: 'wantedId', as: 'savedListings'})
+SavedList.belongsTo(WantedList, { foreignKey: 'wantedId', as: 'wantedGame' })
 
 // Initialize database function
 async function initializeDatabase() {
@@ -38,7 +45,6 @@ if (require.main === module) {
             await db.close(); // Cleanly close the database when finished.
         })
 }
-initializeDatabase();
 
 module.exports = {
     db,
