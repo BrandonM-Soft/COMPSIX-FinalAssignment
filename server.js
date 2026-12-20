@@ -3,6 +3,7 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { User, Collection, WantedList, SavedList, initializeDatabase } = require('./database/setup');
+const { Association, DataTypes } = require('sequelize');
 require('dotenv').config();
 
 const app = express();
@@ -506,10 +507,46 @@ app.delete('/api/wanted/:id', requireAuth, requireAdmin, async (req, res) => {
 
 // Saved List Routes
 
-// GET /api/saved/ - Get all games from saved list (Manager Only)
-app.get('/api/saved', requireAuth, requireManager, async (req, res) => {
+// GET /api/saved/ - Get all entries in SavedList associated with the user OR all entries (Manager Only)
+app.get('/api/saved', requireAuth, async (req, res) => {
     try {
-        const games = await SavedList.findAll({order: [['createdAt']]});
+        let games
+        // If user is manager or above, list all entries
+        if (req.user.role === 'manager' || 'admin') {
+            games = await SavedList.findAll({
+                order: [['createdAt']],
+                include: [
+                {
+                    model: User,
+                    as: 'submittedBy',
+                    attributes: ['id', 'name', 'email']
+                },
+                {
+                    model: WantedList,
+                    as: 'wantedGame',
+                    attributes: ['id', 'name', 'averagePrice']
+                }
+            ]
+            });
+        // Else, only list entries submitted by the current user
+        } else {
+            games = await SavedList.findAll({
+                where: { assignedUserId: req.user.id },
+                order: [['createdAt']],
+                include: [
+                {
+                    model: User,
+                    as: 'submittedBy',
+                    attributes: ['id', 'name', 'email']
+                },
+                {
+                    model: WantedList,
+                    as: 'wantedGame',
+                    attributes: ['id', 'name', 'averagePrice']
+                }
+            ]
+            });
+        }
         
         res.json({
             message: 'Saved list retrieved successfully',
@@ -523,11 +560,15 @@ app.get('/api/saved', requireAuth, requireManager, async (req, res) => {
     }
 });
 
-// GET /api/saved/:id - Get single game from saved list (Manager Only)
-app.get('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
+// GET /api/saved/:id - Get single game from saved list
+app.get('/api/saved/:id', requireAuth, async (req, res) => {
     try {
         const game = await SavedList.findByPk(req.params.id);
-        
+        // If user is not a manager or above, and they did not submit the entry, return 403 forbidden
+        if ((req.user.role !== 'manager' || 'admin') && (game.assignedUserId !== req.user.id)) {
+            return res.status(403).json({ error: 'You are not allowed to view this entry' });
+        }
+
         if (!game) {
             return res.status(404).json({ error: 'Game not found in saved list' });
         }
@@ -544,11 +585,21 @@ app.get('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
 app.post('/api/saved', requireAuth, async (req, res) => {
     try {
         if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
-        const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link } = req.body;
+        const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link, wantedId } = req.body;
         
         // Validate input
         if (!gameName || !mediaType || !price || !vendor) {
             return res.status(400).json({error: 'Game Name, Media Type, Price, and Vendor are required'});
+        }
+
+        // If wantedId is provided, validate the input and check if an entry exists in WantedList
+        if (wantedId && typeof wantedId !== 'number') {
+            return res.status(400).json({error: 'Invalid wantedId number'});
+        } else if (wantedId) {
+            const game = await WantedList.findByPk(wantedId);
+            if (!game) {
+                return res.status(404).json({ error: 'Game not found with the provided wantedId' });
+            }
         }
         
         // Create game
@@ -561,6 +612,8 @@ app.post('/api/saved', requireAuth, async (req, res) => {
             price,
             vendor,
             link,
+            assignedUserId: req.user.id, // Assign the current user as the submitter of the entry
+            wantedId
         });
         
         res.status(201).json({
