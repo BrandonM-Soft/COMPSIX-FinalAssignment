@@ -211,34 +211,30 @@ app.post('/api/login', async (req, res) => {
 });
 
 // POST /api/password - Update a Users Password
-app.put('/api/password', async (req, res) => {
+app.put('/api/password', requireAuth, async (req, res) => {
     try {
         if (!req.body) {return res.status(400).json({error: 'Request recieved with no body'});}
-        const { email, password, newPassword } = req.body;
+        const { currentPassword, newPassword } = req.body;
         
         // Validate input
         // Check if all fields are included as non-null strings
-        if (typeof email !== 'string' || email.trim() === '') {
-            return res.status(400).json({ error: 'Please include a valid email address' });
-        } else if (typeof password !== 'string' || password.trim() === '') {
+        if (typeof currentPassword !== 'string' || currentPassword.trim() === '') {
             return res.status(400).json({ error: 'Current Password can not be blank' });
         } else if (typeof newPassword !== 'string' || newPassword.trim() === '') {
             return res.status(400).json({ error: 'New Password can not be blank' });
         }
         
         // Find user
-        const user = await User.findOne({ where: { email } });
+        const user = await User.findByPk(req.user.id);
         if (!user) {
-            return res.status(401).json({ 
-                error: 'Invalid email or password' 
-            });
+            return res.status(404).json({ error: 'User not found' });
         }
         
         // Verify password
         const isValidPassword = await bcrypt.compare(password, user.password);
         if (!isValidPassword) {
             return res.status(401).json({ 
-                error: 'Invalid email or password' 
+                error: 'Invalid password' 
             });
         }
 
@@ -255,8 +251,8 @@ app.put('/api/password', async (req, res) => {
         });
         
     } catch (error) {
-        console.error('Error registering user:', error);
-        res.status(500).json({ error: 'Failed to register user' });
+        console.error('Error updating password:', error);
+        res.status(500).json({ error: 'Failed to update password' });
     }
 });
 
@@ -564,7 +560,7 @@ app.post('/api/saved', requireAuth, async (req, res) => {
             releaseYear,
             price,
             vendor,
-            link
+            link,
         });
         
         res.status(201).json({
