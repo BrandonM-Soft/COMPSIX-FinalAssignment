@@ -71,6 +71,8 @@ Users will use the ‘/login’ endpoint to log in and recieve their token. From
 - `/`: The root endpoint. Acts as a “home” page instructing users to log in or register.
 - `/api/register`: Register a new user account
 - `/api/login`: Login using a user’s email and password
+- `/api/logout`: Logout and dispose a users authentication token
+- `/api/profile`: Fetch info of logged in user
 - `/api/password`: Update a users password (requires a users's current password)
 - `/api/collection`: The endpoint which accesses the `Collection` table
 - `/api/wanted`: The endpoint which accesses the `WantedList` table

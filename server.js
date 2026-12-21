@@ -5,6 +5,8 @@ const crypto = require('crypto')
 const jwt = require('jsonwebtoken');
 const { User, Collection, WantedList, SavedList, RevokedToken, initializeDatabase } = require('./database/setup');
 const { Op } = require('sequelize');
+const wantedlist = require('./database/models/wantedlist');
+const savedlist = require('./database/models/savedlist');
 require('dotenv').config();
 
 const app = express();
@@ -106,10 +108,14 @@ app.get('/', (req, res) => {
         message: 'Welcome to the VG Collection API!',
         endpoints: {
             health: '/health',
-            register: 'POST /api/register',
-            login: 'POST /api/login',
-            passwordReset: 'PUT /api/password',
-            collection: 'GET /api/collection (requires auth)',
+            register: '/api/register',
+            login: '/api/login',
+            profile: '/api/profile',
+            passwordReset: '/api/password (requires auth)',
+            collection: '/api/collection (requires auth)',
+            wantedlist: '/api/wanted (requires auth)',
+            savedlist: '/api/saved (requires auth)',
+            users: '/api/users (admin only)'
         }
     });
 });
