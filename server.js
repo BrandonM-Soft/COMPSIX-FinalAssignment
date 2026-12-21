@@ -1,20 +1,21 @@
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto')
 const jwt = require('jsonwebtoken');
-const { User, Collection, WantedList, SavedList, initializeDatabase } = require('./database/setup');
-const { Association, DataTypes, Sequelize } = require('sequelize');
+const { User, Collection, WantedList, SavedList, RevokedToken, initializeDatabase } = require('./database/setup');
+const { Op } = require('sequelize');
 require('dotenv').config();
 
 const app = express();
-const PORT = process.env.port || 3000;
+const PORT = process.env.PORT || 3000;
 
 // Middleware
 app.use(express.json());
 app.use(cors());
 
 // JWT Authentication Middleware
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
     const authHeader = req.headers.authorization;
     
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -22,11 +23,11 @@ function requireAuth(req, res, next) {
     }
     
     const token = authHeader.substring(7);
+    let decoded;
     
+    // Verify Signature
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = decoded;
-        next();
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
     } catch (error) {
         if (error.name === 'TokenExpiredError') {
             return res.status(401).json({ 
@@ -41,6 +42,18 @@ function requireAuth(req, res, next) {
                 error: 'Token verification failed.' 
             });
         }
+    }
+
+    // Check if token is revoked
+    try {
+        const revoked = await RevokedToken.findOne({ where: { token } });
+        if (revoked) { return res.status(401).json({ error: 'Token has been revoked. Please log in again.' });}
+        req.user = decoded;
+        req.token = token; // Save token until logout
+        next();
+    } catch (error) {
+        console.error('Error checking token revocation:', error);
+        return res.status(500).json({ error: 'Authentication check failed.' });
     }
 }
 
@@ -76,9 +89,6 @@ function requireAdmin(req, res, next) {
         });
     }
 }
-
-// Initialize the Database (do not proceed until completed)
-
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -195,10 +205,13 @@ app.post('/api/login', async (req, res) => {
                 id: user.id, 
                 name: user.name, 
                 email: user.email,
-                role: user.role
+                role: user.role,
+                // Added to midigate the risk of 2 of the same tokens 
+                // being generated at the same time in automated tests
+                jti: crypto.randomUUID() 
             },
             process.env.JWT_SECRET,
-            { expiresIn: process.env.JWT_EXPIRES_IN }
+            { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
         );
         
         res.json({
@@ -214,6 +227,34 @@ app.post('/api/login', async (req, res) => {
     } catch (error) {
         console.error('Error logging in user:', error);
         res.status(500).json({ error: 'Failed to login' });
+    }
+});
+
+// POST /api/logout - Log out user and revoke token
+app.post('/api/logout', requireAuth, async (req, res) => {
+    try {
+        // Convert seconds to milliseconds
+        const expiresAt = req.user.exp
+            ? new Date(req.user.exp * 1000)
+            : new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+        // Save token if not present
+        await RevokedToken.findOrCreate({
+            where: { token: req.token },
+            defaults: { expiresAt }
+        });
+
+        // Purge expired tokens
+        await RevokedToken.destroy({
+            where: {
+                expiresAt: { [Op.lt]: new Date() }
+            }
+        });
+
+        res.status(200).json({ message: 'Logout successful.' });
+    } catch (error) {
+        console.error('Error logging out user:', error);
+        res.status(500).json({ error: 'Failed to log out.' });
     }
 });
 
@@ -241,7 +282,7 @@ app.put('/api/password', requireAuth, async (req, res) => {
         }
         
         // Verify password
-        const isValidPassword = await bcrypt.compare(password, user.password);
+        const isValidPassword = await bcrypt.compare(currentPassword, user.password);
         if (!isValidPassword) {
             return res.status(401).json({ 
                 error: 'Invalid password' 
@@ -265,6 +306,25 @@ app.put('/api/password', requireAuth, async (req, res) => {
         res.status(500).json({ error: 'Failed to update password' });
     }
 });
+
+// GET /api/profile - Get current user profile
+app.get('/api/profile', requireAuth, async (req, res) => {
+    try {
+        const user = await User.findByPk(req.user.id, {
+            attributes: ['id', 'name', 'email', 'role'] // Do not return password
+        });
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        res.json(user);
+    } catch (error) {
+        console.error('Error fetching user profile:', error);
+        res.status(500).json({ error: 'Failed to fetch user profile' });
+    }
+});
+
 
 // Collection Routes
 
@@ -291,7 +351,7 @@ app.get('/api/collection', requireAuth, async (req, res) => {
 app.get('/api/collection/:id', requireAuth, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
 
         // Find the game by id
         const game = await Collection.findByPk(req.params.id);
@@ -319,11 +379,11 @@ app.post('/api/collection', requireAuth, requireManager, async (req, res) => {
         const { gameName, mediaType, platform, genre, releaseYear } = req.body;
         
         // Validate Input
-        if (typeof gameName !== 'string' || gameName.trim() === null) { return res.status(400).json({error: 'Game Name is required'}); }
-        if (typeof mediaType !== 'string' || mediaType.trim() === null) { return res.status(400).json({error: 'Media Type is required'}); }
+        if (typeof gameName !== 'string' || gameName.trim() === '') { return res.status(400).json({error: 'Game Name is required'}); }
+        if (typeof mediaType !== 'string' || mediaType.trim() === '') { return res.status(400).json({error: 'Media Type is required'}); }
         // Validate input for optional fields if included
-        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === null)) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
-        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === null)) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
+        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === '')) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
+        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === '')) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
         if (releaseYear !== undefined && (typeof releaseYear !== 'number' || releaseYear <= 0)) { return res.status(400).json({error: 'Release Year can only be a non-empty positive integer'}); }
         
         // Create game
@@ -350,7 +410,7 @@ app.put('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
         if (!req.body) {return res.status(400).json({error: 'Request received with no body'});}
         
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find game
         const game = await Collection.findByPk(req.params.id);
@@ -362,11 +422,11 @@ app.put('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
         const { gameName, mediaType, platform, genre, releaseYear } = req.body;
         
         // Validate input for required fields
-        if (typeof gameName !== 'string' || gameName.trim() === null) { return res.status(400).json({error: 'Game Name is required'}); }
-        if (typeof mediaType !== 'string' || mediaType.trim() === null) { return res.status(400).json({error: 'Media Type is required'}); }
+        if (typeof gameName !== 'string' || gameName.trim() === '') { return res.status(400).json({error: 'Game Name is required'}); }
+        if (typeof mediaType !== 'string' || mediaType.trim() === '') { return res.status(400).json({error: 'Media Type is required'}); }
         // Validate input for optional fields if included
-        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === null)) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
-        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === null)) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
+        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === '')) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
+        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === '')) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
         if (releaseYear !== undefined && (typeof releaseYear !== 'number' || releaseYear <= 0)) { return res.status(400).json({error: 'Release Year can only be a non-empty positive integer'}); }
 
         // Update game
@@ -393,7 +453,7 @@ app.put('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
 app.delete('/api/collection/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
     
         // Find game in collection
         const game = await Collection.findByPk(req.params.id);
@@ -435,7 +495,7 @@ app.get('/api/wanted', requireAuth, async (req, res) => {
 app.get('/api/wanted/:id', requireAuth, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
 
         // Find game by id
         const game = await WantedList.findByPk(req.params.id);
@@ -463,8 +523,8 @@ app.post('/api/wanted', requireAuth, requireManager, async (req, res) => {
         const { gameName, mediaType, platform, genre, releaseYear, averagePrice } = req.body;
 
         // Validate Input
-        if (typeof gameName !== 'string' || gameName.trim() === null) { return res.status(400).json({error: 'Game Name is required'}); }
-        if (typeof mediaType !== 'string' || mediaType.trim() === null) { return res.status(400).json({error: 'Media Type is required'}); }
+        if (typeof gameName !== 'string' || gameName.trim() === '') { return res.status(400).json({error: 'Game Name is required'}); }
+        if (typeof mediaType !== 'string' || mediaType.trim() === '') { return res.status(400).json({error: 'Media Type is required'}); }
         // Validates averagePrice, ensuring it is a number at 0 or greater
         if (
             averagePrice === undefined || 
@@ -476,8 +536,8 @@ app.post('/api/wanted', requireAuth, requireManager, async (req, res) => {
             return res.status(400).json({error: 'Average Price must be included as a float number at least 0 or greater'});
         }
         // Validate input for optional fields if included
-        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === null)) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
-        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === null)) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
+        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === '')) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
+        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === '')) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
         if (releaseYear !== undefined && (typeof releaseYear !== 'number' || releaseYear <= 0)) { return res.status(400).json({error: 'Release Year can only be a non-empty positive integer'}); }
         
         // Create game
@@ -505,7 +565,7 @@ app.put('/api/wanted/:id', requireAuth, requireManager, async (req, res) => {
         if (!req.body) {return res.status(400).json({error: 'Request received with no body'});}
         
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find game
         const game = await WantedList.findByPk(req.params.id);
@@ -517,8 +577,8 @@ app.put('/api/wanted/:id', requireAuth, requireManager, async (req, res) => {
         const { gameName, mediaType, platform, genre, releaseYear, averagePrice } = req.body;
         
         // Validate input for required fields
-        if (typeof gameName !== 'string' || gameName.trim() === null) { return res.status(400).json({error: 'Game Name is required'}); }
-        if (typeof mediaType !== 'string' || mediaType.trim() === null) { return res.status(400).json({error: 'Media Type is required'}); }
+        if (typeof gameName !== 'string' || gameName.trim() === '') { return res.status(400).json({error: 'Game Name is required'}); }
+        if (typeof mediaType !== 'string' || mediaType.trim() === '') { return res.status(400).json({error: 'Media Type is required'}); }
         // Validates averagePrice, ensuring it is a number at 0 or greater
         if (
             averagePrice === undefined || 
@@ -530,8 +590,8 @@ app.put('/api/wanted/:id', requireAuth, requireManager, async (req, res) => {
             return res.status(400).json({error: 'Average Price must be included as a float number at least 0 or greater'});
         }
         // Validate input for optional fields if included
-        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === null)) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
-        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === null)) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
+        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === '')) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
+        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === '')) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
         if (releaseYear !== undefined && (typeof releaseYear !== 'number' || releaseYear <= 0)) { return res.status(400).json({error: 'Release Year can only be a non-empty positive integer'}); }
         
         // Update game
@@ -559,7 +619,7 @@ app.put('/api/wanted/:id', requireAuth, requireManager, async (req, res) => {
 app.delete('/api/wanted/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find game in wanted list
         const game = await WantedList.findByPk(req.params.id);
@@ -584,7 +644,7 @@ app.get('/api/saved', requireAuth, async (req, res) => {
     try {
         let games
         // If user is manager or above, list all entries
-        if (req.user.role === 'manager' || 'admin') {
+        if (req.user.role === 'manager' || req.user.role === 'admin') {
             games = await SavedList.findAll({
                 order: [['createdAt']],
                 include: [
@@ -596,7 +656,7 @@ app.get('/api/saved', requireAuth, async (req, res) => {
                 {
                     model: WantedList,
                     as: 'wantedGame',
-                    attributes: ['id', 'name', 'averagePrice']
+                    attributes: ['id', 'gameName', 'averagePrice']
                 }
             ]
             });
@@ -614,7 +674,7 @@ app.get('/api/saved', requireAuth, async (req, res) => {
                 {
                     model: WantedList,
                     as: 'wantedGame',
-                    attributes: ['id', 'name', 'averagePrice']
+                    attributes: ['id', 'gameName', 'averagePrice']
                 }
             ]
             });
@@ -636,19 +696,17 @@ app.get('/api/saved', requireAuth, async (req, res) => {
 app.get('/api/saved/:id', requireAuth, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find game in SavedList
         const game = await SavedList.findByPk(req.params.id);
         
+    // Return 404 if game is not found
+        if (!game) { return res.status(404).json({ error: 'Game not found in saved list' }); }
+        
         // If user is not a manager or above, and they did not submit the entry, return 403 forbidden
-        if ((req.user.role !== 'manager' || 'admin') && (game.assignedUserId !== req.user.id)) {
+        if ((req.user.role !== 'manager' && req.user.role !== 'admin') && (game.assignedUserId !== req.user.id)) {
             return res.status(403).json({ error: 'You are not allowed to view this entry' });
-        }
-
-        // Return 404 if game is not found
-        if (!game) {
-            return res.status(404).json({ error: 'Game not found in saved list' });
         }
         
         res.json(game);
@@ -669,22 +727,22 @@ app.post('/api/saved', requireAuth, async (req, res) => {
         const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link, wantedId } = req.body;
 
         // Validate input for required fields
-        if (typeof gameName !== 'string' || gameName.trim() === null) { return res.status(400).json({error: 'Game Name is required'}); }
-        if (typeof mediaType !== 'string' || mediaType.trim() === null) { return res.status(400).json({error: 'Media Type is required'}); }
-        if (typeof vendor !== 'string' || vendor.trim() === null) { return res.status(400).json({error: 'Vendor is required'}); }
+        if (typeof gameName !== 'string' || gameName.trim() === '') { return res.status(400).json({error: 'Game Name is required'}); }
+        if (typeof mediaType !== 'string' || mediaType.trim() === '') { return res.status(400).json({error: 'Media Type is required'}); }
+        if (typeof vendor !== 'string' || vendor.trim() === '') { return res.status(400).json({error: 'Vendor is required'}); }
         // Validates price, ensuring it is a number at 0 or greater
         if (
             price === undefined || 
             price === null || 
             typeof price !== 'number' || 
             Number.isNaN(price) || 
-            averageprice < 0
+            price < 0
         ) {
             return res.status(400).json({error: 'Price must be included as a positive float number'});
         }
         // Validate input for optional fields if included
-        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === null)) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
-        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === null)) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
+        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === '')) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
+        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === '')) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
         if (releaseYear !== undefined && (typeof releaseYear !== 'number' || releaseYear <= 0)) { return res.status(400).json({error: 'Release Year can only be a non-empty positive integer'}); }
         
         // If wantedId is provided, validate the input and check if an entry exists in WantedList
@@ -726,7 +784,7 @@ app.put('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
         if (!req.body) {return res.status(400).json({error: 'Request received with no body'});}
         
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find game
         const game = await SavedList.findByPk(req.params.id);
@@ -738,22 +796,22 @@ app.put('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
         const { gameName, mediaType, platform, genre, releaseYear, price, vendor, link } = req.body;
         
         // Validate input for required fields
-        if (typeof gameName !== 'string' || gameName.trim() === null) { return res.status(400).json({error: 'Game Name is required'}); }
-        if (typeof mediaType !== 'string' || mediaType.trim() === null) { return res.status(400).json({error: 'Media Type is required'}); }
-        if (typeof vendor !== 'string' || vendor.trim() === null) { return res.status(400).json({error: 'Vendor is required'}); }
+        if (typeof gameName !== 'string' || gameName.trim() === '') { return res.status(400).json({error: 'Game Name is required'}); }
+        if (typeof mediaType !== 'string' || mediaType.trim() === '') { return res.status(400).json({error: 'Media Type is required'}); }
+        if (typeof vendor !== 'string' || vendor.trim() === '') { return res.status(400).json({error: 'Vendor is required'}); }
         // Validates price, ensuring it is a number at 0 or greater
         if (
             price === undefined || 
             price === null || 
             typeof price !== 'number' || 
             Number.isNaN(price) || 
-            averageprice < 0
+            price < 0
         ) {
             return res.status(400).json({error: 'Price must be included as a positive float number'});
         }
         // Validate input for optional fields if included
-        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === null)) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
-        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === null)) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
+        if (platform !== undefined && (typeof platform !== 'string' || platform.trim() === '')) { return res.status(400).json({error: 'Platform can only be a non-empty string'}); }
+        if (genre !== undefined && (typeof genre !== 'string' || genre.trim() === '')) { return res.status(400).json({error: 'Genre can only be a non-empty string'}); }
         if (releaseYear !== undefined && (typeof releaseYear !== 'number' || releaseYear <= 0)) { return res.status(400).json({error: 'Release Year can only be a non-empty positive integer'}); }
         
         // Update game
@@ -783,7 +841,7 @@ app.put('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
 app.delete('/api/saved/:id', requireAuth, requireManager, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
 
         // Find game in saved list
         const game = await SavedList.findByPk(req.params.id);
@@ -821,18 +879,22 @@ app.get('/api/users', requireAuth, requireAdmin, async (req, res) => {
 app.get('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
 
         // Find user by id
         const user = await User.findByPk(req.params.id);
         
         // Return 404 if user is not found
-        if (!user) {
-            res.status(404).json({ error: 'User not found' });
-        }
+        if (!user) { return res.status(404).json({ error: 'User not found' }); }
 
         // Return all user info except password
-        res.json(user.id, user.name, user.email, user.role);
+        res.json({ 
+            id: user.id, 
+            name: user.name, 
+            email: user.email, 
+            role: user.role 
+        });
+
     } catch (error) {
         console.error('Error fetching users:', error);
         res.status(500).json({ error: 'Failed to fetch users' });
@@ -846,7 +908,7 @@ app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
         if (!req.body) {return res.status(400).json({error: 'Request received with no body'});}
         
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find user by id
         const user = await User.findByPk(req.params.id);
@@ -873,7 +935,8 @@ app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
             role: role || user.role
         });
         
-        res.status(200).json({message: 'User info successfully updated.', user});
+        res.status(200).json({message: 'User info successfully updated.', name, email, role});
+        
     } catch (error) {
         if (error.name === 'SequelizeUniqueConstraintError') {
             return res.status(409).json({ error: 'Request has caused a conflict'});
@@ -890,7 +953,7 @@ app.put('/api/users/:id/password', requireAuth, requireAdmin, async (req, res) =
         if (!req.body) {return res.status(400).json({error: 'Request received with no body'});}
         
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
         
         // Find user by id
         const user = await User.findByPk(req.params.id);
@@ -923,7 +986,7 @@ app.put('/api/users/:id/password', requireAuth, requireAdmin, async (req, res) =
 app.delete('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
         // Return 400 bad request for non-positive integer for id
-        if (typeof req.params.id !== 'number' || req.params.id <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
+        if (!(/^\d+$/.test(req.params.id)) || Number(req.params.id) <= 0) { return res.status(400).json({ error: 'Id must be a postitive integer' }); }
 
         // Find user
         const user = await User.findByPk(req.params.id);
@@ -945,15 +1008,6 @@ app.delete('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
 
 // Error handling middleware
 
-// 500 handler
-app.use((err, req, res, next) => {
-    console.error('Unhandled error:', err);
-    res.status(500).json({ 
-        error: 'Internal server error',
-        message: process.env.NODE_ENV === 'development' ? err.message : 'Something went wrong'
-    });
-});
-
 // 404 handler
 app.use((req, res) => {
     res.status(404).json({ 
@@ -962,40 +1016,38 @@ app.use((req, res) => {
     });
 });
 
-// 400 handler
-app.use((err, req, res) => {
-    // Return 400 for invalid JSON
+// Global error handlers 400, 409, 500
+app.use((err, req, res, next) => {
+    // Invalid JSON Syntax
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-        res.status(400).json({
+        return res.status(400).json({
             error: 'Invalid JSON',
-            message: 'Incorrect JSON syntax in body'
-        })
-    } else if (err.name === 'SequelizeValidationError') {
-        res.status(400).json({
-            error: 'Sequelize Validation Error',
-            message: 'Unable to validate Sequelize request'
-        })
-    } else {
-        res.status(400).json({
-            error: 'Bad request',
-            message: 'Unable to process request'
-        })
+            message: 'Incorrect JSON syntax in request body'
+        });
     }
-});
 
-// 409 Handler
-app.use((err, req, res) => {
-    if (err.name === 'SequelizeUniqueConstraintError') {
-        res.status(409).json({ 
-            error: 'Sequelize Constraint Error',
-            message: 'Request cannot be proccessed due to a Sequelize constraint conflict'
-        });
-    } else {
-        res.status(400).json({
-            error: 'Conflict Error',
-            message: 'Unable to process request due to server conflicts'
+    // Sequelize validation error
+    if (err.name === 'SequelizeValidationError') {
+        return res.status(400).json({
+            error: 'Validation error',
+            message: err.errors ? err.errors.map(e => e.message).join(', ') : err.message
         });
     }
+
+    // Sequelize unique constraint error
+    if (err.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({
+            error: 'Conflict error',
+            message: 'An entry with that unique value already exists'
+        });
+    }
+
+    // Unknown error
+    console.error('Unhandled error:', err);
+    return res.status(500).json({
+        error: 'Internal server error',
+        message: process.env.NODE_ENV === 'development' ? err.message : 'Something went wrong'
+    });
 });
 
 // Initialize database & start server

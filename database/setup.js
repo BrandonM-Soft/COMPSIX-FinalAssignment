@@ -14,6 +14,7 @@ const User = require('./models/user')(db);
 const Collection = require('./models/collection')(db);
 const WantedList = require('./models/wantedlist')(db);
 const SavedList = require('./models/savedlist')(db);
+const RevokedToken = require('./models/revokedtoken')(db);
 
 // Define Relationships
 
@@ -52,5 +53,6 @@ module.exports = {
     Collection,
     WantedList,
     SavedList,
+    RevokedToken,
     initializeDatabase
 };
